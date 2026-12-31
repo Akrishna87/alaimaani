@@ -1,12 +1,9 @@
 package io.github.akrishna87.signal
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
-import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -53,19 +50,13 @@ class WifiSignalMonitor(context: Context) {
     private val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
     private val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
-    @SuppressLint("MissingPermission", "DEPRECATION")
+    @Suppress("DEPRECATION")
     fun read(): WifiReading? {
-        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val network = connectivity.activeNetwork ?: return null
-            val capabilities = connectivity.getNetworkCapabilities(network) ?: return null
-            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
-            capabilities.transportInfo as? WifiInfo ?: return null
-        } else {
-            val network = connectivity.activeNetwork ?: return null
-            val capabilities = connectivity.getNetworkCapabilities(network) ?: return null
-            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
-            wifi.connectionInfo ?: return null
-        }
+        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return null
+        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
+        // The WifiInfo inside NetworkCapabilities is only a snapshot from the last capability
+        // change, and is missing behind a VPN. This call gives the current RSSI.
+        val info = wifi.connectionInfo ?: return null
         val rssi = info.rssi
         if (rssi !in -126..0) return null
         return WifiReading(

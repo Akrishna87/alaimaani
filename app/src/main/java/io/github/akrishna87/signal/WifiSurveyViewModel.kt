@@ -11,12 +11,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlin.coroutines.cancellation.CancellationException
 
 data class WifiMeasuring(
     val name: String,
     val startedAt: Long,
     val readings: List<Int>,
+    val lastAt: Long = startedAt,
 ) {
     fun progress(now: Long) = ((now - startedAt).toFloat() / WIFI_SPOT_MILLIS).coerceIn(0f, 1f)
     fun secondsLeft(now: Long) = ((WIFI_SPOT_MILLIS - (now - startedAt) + 999) / 1000).coerceAtLeast(0)
@@ -44,8 +44,6 @@ class WifiSurveyViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             val reading = try {
                 monitor.read()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
             } catch (_: SecurityException) {
                 null
             }
@@ -76,9 +74,14 @@ class WifiSurveyViewModel(app: Application) : AndroidViewModel(app) {
     private fun recordMeasurement(reading: WifiReading?) {
         val active = _measuring.value ?: return
         val now = System.currentTimeMillis()
+        if (measuringInterrupted(active.lastAt, now)) {
+            _measuring.value = null
+            _message.value = "Measuring ${active.name} was interrupted, so it wasn't saved. Stay on this screen and try again."
+            return
+        }
         val samples = if (reading == null) active.readings else active.readings + reading.rssiDbm
         if (now - active.startedAt < WIFI_SPOT_MILLIS) {
-            _measuring.value = active.copy(readings = samples)
+            _measuring.value = active.copy(readings = samples, lastAt = now)
             return
         }
         _measuring.value = null

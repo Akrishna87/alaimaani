@@ -56,7 +56,7 @@ fun NowScreen(vm: SignalViewModel, permissions: Permissions) {
         Centered { CircularProgressIndicator(); Text("Reading the signal…") }
         return
     }
-    if (snap.noSim || snap.sims.isEmpty()) {
+    if (snap.sims.isEmpty()) {
         Centered {
             Icon(Icons.Rounded.SimCardAlert, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("No SIM card", style = MaterialTheme.typography.titleLarge)

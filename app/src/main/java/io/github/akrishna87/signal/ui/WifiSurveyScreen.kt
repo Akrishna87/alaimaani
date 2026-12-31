@@ -209,7 +209,7 @@ private fun WifiSpotNameDialog(onStart: (String) -> Unit, onDismiss: () -> Unit)
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("For example: bedroom, kitchen or beside the router.")
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Room or spot") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Room or spot") }, singleLine = true)
             }
         },
         confirmButton = { TextButton(onClick = { onStart(name) }) { Text("Start 20-second test") } },

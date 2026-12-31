@@ -48,6 +48,8 @@ data class CellReading(
     val frequencyMhz: Double? = null,
     /** Mobile country + network code, e.g. "40445". */
     val plmn: String? = null,
+    /** The phone is using this cell alongside the main one (the 5G half of 5G on 4G). */
+    val secondary: Boolean = false,
 ) {
     val rating: Rating? get() = dbm?.let { Ratings.strength(tech, it) }
     val qualityRating: Rating? get() = sinr?.let { Ratings.quality(tech, it) }
@@ -208,8 +210,14 @@ object Bands {
         else -> null
     }
 
-    /** UARFCN (downlink) to MHz. */
-    fun umtsFrequency(uarfcn: Int): Double? = if (uarfcn in 1..16383) uarfcn / 5.0 else null
+    /** UARFCN (downlink) to MHz. Some bands add a fixed offset (TS 25.101 §5.4.3). */
+    fun umtsFrequency(uarfcn: Int): Double? = when (umtsBand(uarfcn)) {
+        1, 2, 5 -> uarfcn / 5.0
+        3 -> 1575 + uarfcn / 5.0
+        4 -> 1805 + uarfcn / 5.0
+        8 -> 340 + uarfcn / 5.0
+        else -> null
+    }
 
     fun umtsBand(uarfcn: Int): Int? = when (uarfcn) {
         in 10562..10838 -> 1

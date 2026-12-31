@@ -16,12 +16,23 @@ data class Sample(val atMillis: Long, val tech: Tech?, val dbm: Int?, val sinr: 
 data class Permissions(val phone: Boolean, val location: Boolean, val locationOn: Boolean)
 
 /** A spot being measured right now. */
-data class Measuring(val name: String, val startedAt: Long, val samples: List<SpotSample>, val latest: List<SpotSample>) {
+data class Measuring(
+    val name: String,
+    val startedAt: Long,
+    val samples: List<SpotSample>,
+    val latest: List<SpotSample>,
+    val lastAt: Long = startedAt,
+) {
     fun progress(now: Long) = ((now - startedAt).toFloat() / SPOT_MILLIS).coerceIn(0f, 1f)
     fun secondsLeft(now: Long) = ((SPOT_MILLIS - (now - startedAt) + 999) / 1000).coerceAtLeast(0)
 }
 
 const val SPOT_MILLIS = 20_000L
+
+/** Readings stop while the app is away; after a gap this long the phone may be somewhere else. */
+private const val MAX_GAP_MILLIS = 5_000L
+fun measuringInterrupted(lastAt: Long, now: Long) = now - lastAt !in 0..MAX_GAP_MILLIS
+
 const val HISTORY_MILLIS = 10 * 60_000L
 
 class SignalViewModel(app: Application) : AndroidViewModel(app) {
@@ -87,6 +98,11 @@ class SignalViewModel(app: Application) : AndroidViewModel(app) {
     private fun measure(s: Snapshot) {
         val m = _measuring.value ?: return
         val now = s.atMillis
+        if (measuringInterrupted(m.lastAt, now)) {
+            _measuring.value = null
+            _message.value = "Measuring ${m.name} was interrupted, so it wasn't saved. Keep the app open and try again."
+            return
+        }
         val latest = s.sims.mapNotNull { sim ->
             val main = sim.main ?: return@mapNotNull null
             val dbm = main.dbm ?: return@mapNotNull null
@@ -94,7 +110,7 @@ class SignalViewModel(app: Application) : AndroidViewModel(app) {
         }
         val samples = m.samples + latest
         if (now - m.startedAt < SPOT_MILLIS) {
-            _measuring.value = m.copy(samples = samples, latest = latest)
+            _measuring.value = m.copy(samples = samples, latest = latest, lastAt = now)
             return
         }
         _measuring.value = null

@@ -41,7 +41,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** What the phone reported at one moment, for every SIM. */
-data class Snapshot(val sims: List<SimReading>, val noSim: Boolean, val atMillis: Long)
+data class Snapshot(val sims: List<SimReading>, val atMillis: Long)
 
 /**
  * Reads signal strength, cell details and network type for each active SIM, once a second.
@@ -49,7 +49,9 @@ data class Snapshot(val sims: List<SimReading>, val noSim: Boolean, val atMillis
  * re-measure the cells around it.
  */
 class SignalMonitor(private val context: Context) {
+    // Android 15 throws from telephony calls on devices without a mobile radio, such as tablets.
     private val telephony = context.getSystemService(TelephonyManager::class.java)
+        ?.takeIf { context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) }
     private val subscriptions = context.getSystemService(SubscriptionManager::class.java)
     private val location = context.getSystemService(LocationManager::class.java)
 
@@ -65,6 +67,7 @@ class SignalMonitor(private val context: Context) {
         @Volatile var overrideType: Int? = null
         @Volatile var displayNetworkType: Int? = null
         @Volatile var cells: List<CellInfo>? = null
+        @Volatile var cellsAt = 0L
         val listeners = mutableListOf<Any>()
     }
 
@@ -89,8 +92,7 @@ class SignalMonitor(private val context: Context) {
                     sims.forEach(::requestCells)
                 }
                 val readings = withContext(Dispatchers.IO) { sims.map { read(it, sims.size) } }
-                val noSim = sims.isEmpty() && telephony?.simState != TelephonyManager.SIM_STATE_READY
-                emit(Snapshot(readings, noSim, System.currentTimeMillis()))
+                emit(Snapshot(readings, System.currentTimeMillis()))
                 delay(TICK_MS)
             }
         } finally {
@@ -178,7 +180,10 @@ class SignalMonitor(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !hasLocationPermission()) return
         runCatching {
             sim.tm.requestCellInfoUpdate(context.mainExecutor, object : TelephonyManager.CellInfoCallback() {
-                override fun onCellInfo(cellInfo: MutableList<CellInfo>) { sim.cells = cellInfo }
+                override fun onCellInfo(cellInfo: MutableList<CellInfo>) {
+                    sim.cells = cellInfo
+                    sim.cellsAt = SystemClock.elapsedRealtime()
+                }
             })
         }
     }
@@ -194,7 +199,10 @@ class SignalMonitor(private val context: Context) {
         val plmn = tm.networkOperator.orEmpty()
         val cells: List<CellReading> = if (hasLocationPermission()) {
             // getAllCellInfo() mixes every SIM's cells together; requestCellInfoUpdate() is per SIM.
-            val perSim = sim.cells
+            // When the modem stops answering, an old answer must not pass for a live reading.
+            val perSim = sim.cells?.let {
+                if (SystemClock.elapsedRealtime() - sim.cellsAt <= CELLS_MAX_AGE_MS) it else emptyList()
+            }
             val raw = perSim ?: runCatching { tm.allCellInfo }.getOrNull().orEmpty()
             val all = raw.mapNotNull { toReading(it) }
             if (perSim != null || simCount == 1) all
@@ -214,13 +222,15 @@ class SignalMonitor(private val context: Context) {
             signalLte != null -> signalLte.copy(registered = true)
             else -> fromSignal.firstOrNull()?.copy(registered = true)
         }
-        // 5G on top of 4G (NSA): the 5G layer shows up in the signal strengths, sometimes as an
-        // unregistered 5G cell too.
+        // 5G on top of 4G (NSA): the 5G layer shows up in the signal strengths, sometimes as a
+        // 5G cell too. A 5G cell alone proves nothing: it may just be a tower nearby.
         val nr: CellReading? = if (main?.tech == Tech.LTE) {
-            val nrCell = cells.firstOrNull { it.tech == Tech.NR && !it.registered && it.dbm != null }
+            val nrCells = cells.filter { it.tech == Tech.NR && it.dbm != null }
+            val nrCell = nrCells.firstOrNull { it.secondary } ?: nrCells.firstOrNull { !it.registered }
             when {
                 signalNr != null -> (nrCell ?: signalNr).fillFrom(signalNr)
-                else -> nrCell
+                nrCell?.secondary == true || sim.overrideType in OVERRIDES_NSA -> nrCell
+                else -> null
             }
         } else null
 
@@ -268,7 +278,8 @@ class SignalMonitor(private val context: Context) {
         if (service == Service.NO_SERVICE || service == Service.RADIO_OFF) return service.label
         when (sim.overrideType) {
             OVERRIDE_NR_NSA -> return "5G (on 4G)"
-            OVERRIDE_NR_NSA_MMWAVE, OVERRIDE_NR_ADVANCED -> return "5G+ (on 4G)"
+            OVERRIDE_NR_NSA_MMWAVE, OVERRIDE_NR_ADVANCED ->
+                return if (sim.displayNetworkType == TelephonyManager.NETWORK_TYPE_NR) "5G+" else "5G+ (on 4G)"
             OVERRIDE_LTE_CA, OVERRIDE_LTE_ADVANCED_PRO -> return "4G+"
         }
         var type = sim.displayNetworkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
@@ -297,6 +308,7 @@ class SignalMonitor(private val context: Context) {
         const val TICK_MS = 1000L
         const val SIM_CHECK_MS = 5000L
         const val CELL_REQUEST_MS = 3000L
+        const val CELLS_MAX_AGE_MS = 15_000L
         const val MAX_NEIGHBOURS = 8
 
         // TelephonyDisplayInfo override types (constants exist from Android 11).
@@ -305,6 +317,7 @@ class SignalMonitor(private val context: Context) {
         const val OVERRIDE_NR_NSA = 3
         const val OVERRIDE_NR_NSA_MMWAVE = 4
         const val OVERRIDE_NR_ADVANCED = 5
+        val OVERRIDES_NSA = setOf(OVERRIDE_NR_NSA, OVERRIDE_NR_NSA_MMWAVE, OVERRIDE_NR_ADVANCED)
 
         fun networkTypeLabel(type: Int): String? = when (type) {
             TelephonyManager.NETWORK_TYPE_NR -> "5G"
@@ -387,6 +400,7 @@ class SignalMonitor(private val context: Context) {
                             bands = bands.ifEmpty { listOfNotNull(mhz?.let(Bands::nrBand)) }.map { "n$it" },
                             frequencyMhz = mhz,
                             plmn = joinPlmn(id.mccString, id.mncString),
+                            secondary = c.cellConnectionStatus == CellInfo.CONNECTION_SECONDARY_SERVING,
                         )
                     }
                 c is CellInfoWcdma -> strength(c.cellSignalStrength, c.isRegistered)?.let { r ->

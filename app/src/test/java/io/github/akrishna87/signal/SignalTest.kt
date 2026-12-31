@@ -1,7 +1,9 @@
 package io.github.akrishna87.signal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SignalTest {
@@ -51,6 +53,23 @@ class SignalTest {
         assertEquals(78, Bands.nrBand(3500.0))
         assertEquals(28, Bands.nrBand(Bands.nrFrequency(156510)!!)) // 782.55 MHz
         assertEquals(24250.08, Bands.nrFrequency(2016667)!!, 0.001)
+    }
+
+    @Test
+    fun umtsFrequencies() {
+        assertEquals(2112.4, Bands.umtsFrequency(10562)!!, 0.001) // band 1
+        assertEquals(927.4, Bands.umtsFrequency(2937)!!, 0.001) // band 8 (900 MHz)
+        assertEquals(1807.4, Bands.umtsFrequency(1162)!!, 0.001) // band 3
+        assertEquals(2112.4, Bands.umtsFrequency(1537)!!, 0.001) // band 4
+        assertEquals(871.4, Bands.umtsFrequency(4357)!!, 0.001) // band 5
+        assertNull(Bands.umtsFrequency(100))
+    }
+
+    @Test
+    fun aGapInterruptsMeasuring() {
+        assertFalse(measuringInterrupted(lastAt = 10_000, now = 11_000))
+        assertTrue(measuringInterrupted(lastAt = 10_000, now = 40_000))
+        assertTrue(measuringInterrupted(lastAt = 10_000, now = 9_000)) // the clock was set back
     }
 
     @Test
