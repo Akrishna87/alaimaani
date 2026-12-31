@@ -3,7 +3,8 @@
 # grants the permissions and checks that a live signal reading shows up (the emulator's
 # simulated modem reports a 4G signal), that a spot can be measured and saved, and that the
 # guide opens. Takes screenshots of each screen along the way.
-# Usage: smoke-test.sh <apk> <output dir>
+# With a previous APK, it first checks that the new one installs over it as an update.
+# Usage: smoke-test.sh <apk> <output dir> [previous apk]
 set -euo pipefail
 
 APK="$1"
@@ -52,6 +53,10 @@ wait_for() { # wait_for <dump name> <text> <seconds>
 }
 
 adb wait-for-device
+if [ -f "${3:-}" ]; then
+  echo "--- Updating from the last published build"
+  adb install "$3"
+fi
 adb install -r "$APK"
 adb logcat -c
 
@@ -115,6 +120,11 @@ sleep 2
 dump guide
 on_screen guide "Reading the big number" || fail "the guide didn't open"
 shot 8-guide
+
+echo "--- Wi-Fi: a live reading"
+tap guide "Wi-Fi" exact
+wait_for wifi "Current signal" 20 || fail "no Wi-Fi reading appeared"
+shot 9-wifi
 
 echo "--- Saved spots survive a restart"
 adb shell am force-stop "$PKG"
